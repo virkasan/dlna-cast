@@ -1,0 +1,52 @@
+name: Build DLNACast dylib
+
+# Compiles on a cloud macOS runner — you do NOT need a Mac.
+# Trigger: push to this repo, or Actions tab -> "Build DLNACast dylib" -> Run workflow.
+# Download artifacts: DLNACast-DYLIB (the .dylib), DLNACast-DEB (the .deb).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '**.m'
+      - '**.h'
+      - 'Makefile'
+      - 'control'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Theos + SDK
+        run: |
+          brew install ldid dpkg make perl
+          git clone --recursive --depth 1 https://github.com/theos/theos.git $HOME/theos
+          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+          git clone --depth 1 https://github.com/theos/sdks.git $HOME/theos/sdks
+
+      - name: Build dylib + deb
+        run: |
+          export THEOS=$HOME/theos
+          make -j2
+          make package
+
+      - name: Collect dylib
+        run: |
+          mkdir -p artifacts
+          find .theos -name 'DLNACast.dylib' -exec cp {} artifacts/ \;
+          ls -la artifacts/
+
+      - name: Upload dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: DLNACast-DYLIB
+          path: artifacts/DLNACast.dylib
+
+      - name: Upload deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: DLNACast-DEB
+          path: packages/*.deb

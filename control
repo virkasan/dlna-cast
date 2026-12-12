@@ -1,0 +1,9 @@
+Package: com.dsxys.dlna
+Name: DLNACast for 大师兄影视
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Add DLNA/UPnP casting to 大师兄影视 9.0.1. Floating button, SSDP discovery, AVTransport SOAP control, local HTTP relay. No Substrate dependency.
+Maintainer: WorkBuddy
+Author: WorkBuddy
+Section: Tweaks
+Depends: 
