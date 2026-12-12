@@ -3,16 +3,22 @@
 //  DLNA cast for 大师兄影视 (com.dsxys.app) 9.0.1
 //
 //  Pure Objective-C runtime swizzling — NO CydiaSubstrate / ElleKit symbols.
-//  Works both as a jailbreak deb (ElleKit injection) and as a statically
-//  injected dylib via TrollFools / insert_dylib into a TrollStore app.
+//  Works both as a jailbreak deb and as a statically injected dylib in a
+//  TrollStore app.
 //
 //  Captures the current AVPlayer media URL and installs a draggable "DLNA"
 //  floating button. Original AirPlay (AVRoutePickerView) is untouched.
+//
+//  v2: file-backed logging (Documents/DLNACast.log) + robust multi-tier
+//      button installation so the button appears even if UIKit notifications
+//      are missed.
 //
 
 #import <objc/runtime.h>
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
+#import <unistd.h>
+#import "DLNALog.h"
 #import "DLNAManager.h"
 #import "DLNAPicker.h"
 #import "DLNAHTTPRelay.h"
@@ -24,7 +30,7 @@ static void DLNACaptureURL(NSURL *url) {
     NSString *scheme = url.scheme.lowercaseString;
     if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return;
     [DLNAManager shared].currentMediaURL = url;
-    NSLog(@"[DLNA] captured URL: %@", url.absoluteString);
+    DLNALog(@"captured URL: %@", url.absoluteString);
 }
 
 static NSURL *DLNAURLFromItem(AVPlayerItem *item) {
@@ -38,11 +44,11 @@ static void DLNASwizzle(Class cls, BOOL classMethod, SEL original, SEL replaceme
     Method a = classMethod ? class_getClassMethod(cls, original) : class_getInstanceMethod(cls, original);
     Method b = classMethod ? class_getClassMethod(cls, replacement) : class_getInstanceMethod(cls, replacement);
     if (!a || !b) {
-        NSLog(@"[DLNA] swizzle skip %@ %@ (method missing)", cls, NSStringFromSelector(original));
+        DLNALog(@"swizzle SKIP %@ %@ (method missing)", cls, NSStringFromSelector(original));
         return;
     }
     method_exchangeImplementations(a, b);
-    NSLog(@"[DLNA] swizzled %@ %@", cls, NSStringFromSelector(original));
+    DLNALog(@"swizzled %@ %@", cls, NSStringFromSelector(original));
 }
 
 #pragma mark - AVPlayer hooks
@@ -57,7 +63,7 @@ static void DLNASwizzle(Class cls, BOOL classMethod, SEL original, SEL replaceme
 
 + (instancetype)dlna_playerWithURL:(NSURL *)url {
     DLNACaptureURL(url);
-    return [self dlna_playerWithURL:url]; // calls original after exchange
+    return [self dlna_playerWithURL:url];
 }
 
 + (instancetype)dlna_playerWithPlayerItem:(AVPlayerItem *)item {
@@ -103,7 +109,9 @@ static void DLNASwizzle(Class cls, BOOL classMethod, SEL original, SEL replaceme
 
 __attribute__((constructor)) static void DLNAInit(void) {
     @autoreleasepool {
-        NSLog(@"[DLNA] DLNACast loaded into process");
+        DLNALogReset();
+        DLNALog(@"===== DLNACast v2 loaded into process (pid=%d) =====", getpid());
+        DLNALog(@"log file: %@", DLNALogPath());
 
         DLNASwizzle([AVPlayer class], YES,
                     @selector(playerWithURL:), @selector(dlna_playerWithURL:));
@@ -120,14 +128,37 @@ __attribute__((constructor)) static void DLNAInit(void) {
 
         // Start the local relay listener.
         (void)[DLNAHTTPRelay shared];
+        DLNALog(@"relay started");
 
-        // Install the floating button after launch.
+        // ---- Multi-tier floating button installation ----
+        // Tier 1: launch notification.
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
             object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                DLNALog(@"got DidFinishLaunching notification");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
                     [[DLNAPicker shared] installFloatingButton];
                 });
             }];
+
+        // Tier 2: become-active notification (covers apps that finish launch before dylib init).
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+            object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+                DLNALog(@"got DidBecomeActive notification");
+                [[DLNAPicker shared] installFloatingButton];
+            }];
+
+        // Tier 3: timed retries on the main runloop. Even if both notifications are
+        // missed (common with static injection into Flutter apps), the button still
+        // appears within a few seconds.
+        NSArray *delays = @[@0.5, @1.0, @2.0, @3.0, @5.0];
+        for (NSNumber *d in delays) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                NSString *m = [NSString stringWithFormat:@"retry install button (delay %@)", d];
+                DLNALog(@"%@", m);
+                [[DLNAPicker shared] installFloatingButton];
+            });
+        }
     }
 }

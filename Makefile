@@ -12,7 +12,7 @@ ARCHS  := arm64
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = DLNACast
-DLNACast_FILES = Tweak.m DLNADevice.m DLNAManager.m DLNAHTTPRelay.m DLNAHTTPClient.m DLNAPicker.m
+DLNACast_FILES = Tweak.m DLNADevice.m DLNAManager.m DLNAHTTPRelay.m DLNAHTTPClient.m DLNAPicker.m DLNALog.m
 DLNACast_FRAMEWORKS = Foundation UIKit AVFoundation
 DLNACast_CFLAGS = -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations
 # NOTE: no Substrate/ElleKit dependency — pure objc runtime swizzling.

@@ -1,12 +1,16 @@
 //
 //  DLNAPicker.m
+//  Floating "DLNA" button + renderer picker UI.
+//
+//  v2: button is attached to the app's current keyWindow instead of a fresh
+//  rootViewController-less UIWindow (which does not render on iOS 13+).
 //
 
 #import "DLNAPicker.h"
 #import "DLNAManager.h"
+#import "DLNALog.h"
 
 @interface DLNAPicker ()
-@property (nonatomic, strong) UIWindow *overlayWindow;
 @property (nonatomic, strong) UIButton *floatingButton;
 @property (nonatomic, strong) NSArray<DLNADevice *> *devices;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -23,18 +27,37 @@
 
 #pragma mark - floating button
 
-- (void)installFloatingButton {
-    if (self.overlayWindow) return;
+- (UIWindow *)currentKeyWindow {
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if (scene.activationState == UISceneActivationStateForegroundActive &&
+                [scene isKindOfClass:[UIWindowScene class]]) {
+                UIWindowScene *ws = (UIWindowScene *)scene;
+                for (UIWindow *w in ws.windows) {
+                    if (w.isKeyWindow) return w;
+                }
+            }
+        }
+    }
+    return [UIApplication sharedApplication].keyWindow;
+}
 
-    UIWindow *overlay = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-    overlay.windowLevel = UIWindowLevelAlert + 2;
-    overlay.backgroundColor = [UIColor clearColor];
-    overlay.hidden = NO;
+- (void)installFloatingButton {
+    if (self.floatingButton && self.floatingButton.superview) {
+        DLNALog(@"button already installed, skip");
+        return;
+    }
+
+    UIWindow *key = [self currentKeyWindow];
+    if (!key) {
+        DLNALog(@"no key window yet, will retry");
+        return;
+    }
 
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     CGFloat size = 56;
-    button.frame = CGRectMake(CGRectGetWidth(overlay.bounds) - size - 12,
-                              CGRectGetHeight(overlay.bounds) * 0.58,
+    button.frame = CGRectMake(CGRectGetWidth(key.bounds) - size - 14,
+                              CGRectGetHeight(key.bounds) * 0.58,
                               size, size);
     button.layer.cornerRadius = size / 2;
     button.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.62];
@@ -44,14 +67,16 @@
     [button setTitle:@"DLNA" forState:UIControlStateNormal];
     [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     button.alpha = 0.85;
+    button.tag = 0x444C4E41; // 'DLNA'
     [button addTarget:self action:@selector(buttonTapped) forControlEvents:UIControlEventTouchUpInside];
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(buttonPanned:)];
     [button addGestureRecognizer:pan];
 
-    [overlay addSubview:button];
-    self.overlayWindow = overlay;
+    [key addSubview:button];
+    [key bringSubviewToFront:button];
     self.floatingButton = button;
+    DLNALog(@"floating button installed on keyWindow: %@", key);
 }
 
 - (void)buttonPanned:(UIPanGestureRecognizer *)pan {
@@ -62,13 +87,14 @@
 }
 
 - (void)buttonTapped {
+    DLNALog(@"button tapped");
     [self show];
 }
 
 #pragma mark - picker
 
 - (UIViewController *)topViewController {
-    UIViewController *vc = self.overlayWindow.rootViewController;
+    UIViewController *vc = [self currentKeyWindow].rootViewController;
     if (!vc) {
         vc = [UIApplication sharedApplication].keyWindow.rootViewController;
     }
@@ -78,7 +104,10 @@
 
 - (void)show {
     UIViewController *host = [self topViewController];
-    if (!host) return;
+    if (!host) {
+        DLNALog(@"no top view controller, cannot present picker");
+        return;
+    }
 
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"投屏到设备"
                                                                   message:@"正在搜索 DLNA/UPnP 设备…"
@@ -95,6 +124,7 @@
     __weak typeof(sheet) weakSheet = sheet;
     [[DLNAManager shared] discoverDevicesWithCompletion:^(NSArray<DLNADevice *> *devices) {
         self.devices = devices;
+        DLNALog(@"discovery finished: %lu devices", (unsigned long)devices.count);
         [sheet setMessage:devices.count ? [NSString stringWithFormat:@"找到 %lu 台设备", (unsigned long)devices.count]
                                         : @"未找到 DLNA 设备（请确认电视开启且同一 Wi‑Fi）"];
         [self.spinner stopAnimating];
@@ -108,7 +138,6 @@
             }]];
         }
 
-        // Re-present so the added actions and message are visible on iOS.
         if (weakSheet.isBeingPresented == NO && weakSheet.presentingViewController) {
             [weakSheet dismissViewControllerAnimated:NO completion:^{
                 [host presentViewController:weakSheet animated:NO completion:nil];
