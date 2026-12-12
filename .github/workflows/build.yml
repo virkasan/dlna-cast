@@ -1,8 +1,13 @@
 name: Build DLNACast dylib
 
-# Compiles on a cloud macOS runner — you do NOT need a Mac.
+# Compiles on a cloud UBUNTU runner via Theos cross-compilation — no Mac, no macOS queue.
 # Trigger: push to this repo, or Actions tab -> "Build DLNACast dylib" -> Run workflow.
 # Download artifacts: DLNACast-DYLIB (the .dylib), DLNACast-DEB (the .deb).
+
+# Cancel any older queued/running build when a new one starts (kills stuck runs).
+concurrency:
+  group: dlna-cast-build
+  cancel-in-progress: true
 
 on:
   workflow_dispatch:
@@ -16,37 +21,63 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Theos + SDK
+      - name: Install build dependencies
         run: |
-          brew install ldid dpkg make perl
-          git clone --recursive --depth 1 https://github.com/theos/theos.git $HOME/theos
-          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
-          git clone --depth 1 https://github.com/theos/sdks.git $HOME/theos/sdks
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            clang lld fakeroot dpkg-dev make perl git curl unzip libssl-dev python3
+          clang --version | head -1
+
+      - name: Build ldid (codesign replacement, Linux build)
+        run: |
+          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
+          cd /tmp/ldid
+          git submodule update --init --recursive || true
+          make -j2
+          sudo cp ldid /usr/local/bin/
+          ldid -h >/dev/null 2>&1 || true
+          echo "ldid installed: $(command -v ldid)"
+
+      - name: Install Theos + iOS SDK
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git /tmp/theos
+          echo "THEOS=/tmp/theos" >> $GITHUB_ENV
+          # Shallow clone of the SDK collection (contains iPhoneOS*.sdk).
+          git clone --depth 1 https://github.com/theos/sdks.git /tmp/theos/sdks
+          echo "SDKs available:"; ls -d /tmp/theos/sdks/iPhoneOS*.sdk | tail -5
 
       - name: Build dylib + deb
         run: |
-          export THEOS=$HOME/theos
+          export THEOS=/tmp/theos
+          export PATH="/tmp/theos/bin:/usr/local/bin:$PATH"
+          make clean || true
           make -j2
           make package
+          echo "=== artifacts produced ==="
+          find .theos packages -name '*.dylib' -o -name '*.deb' | sort
 
       - name: Collect dylib
         run: |
           mkdir -p artifacts
           find .theos -name 'DLNACast.dylib' -exec cp {} artifacts/ \;
           ls -la artifacts/
+          test -f artifacts/DLNACast.dylib || { echo "ERROR: dylib not found"; exit 1; }
 
       - name: Upload dylib
         uses: actions/upload-artifact@v4
         with:
           name: DLNACast-DYLIB
           path: artifacts/DLNACast.dylib
+          if-no-files-found: error
 
       - name: Upload deb
         uses: actions/upload-artifact@v4
         with:
           name: DLNACast-DEB
           path: packages/*.deb
+          if-no-files-found: error
