@@ -1,0 +1,11 @@
+[1;31m> [1;3;39mMaking all for tweak DLNACast…[m
+[0;32m==> [1;39mCompiling DLNADevice.m (arm64)…[m
+[0;32m==> [1;39mCompiling DLNAManager.m (arm64)…[m
+[0;32m==> [1;39mCompiling DLNAHTTPRelay.m (arm64)…[m
+[0;32m==> [1;39mCompiling DLNAHTTPClient.m (arm64)…[m
+[0;32m==> [1;39mCompiling DLNAPicker.m (arm64)…[m
+[0;32m==> [1;39mCompiling DLNALog.m (arm64)…[m
+[0;32m==> [1;39mCompiling Tweak.m (arm64)…[m
+[0;33m==> [1;39mLinking tweak DLNACast (arm64)…[m
+[0;34m==> [1;39mGenerating debug symbols for DLNACast…[m
+[0;34m==> [1;39mSigning DLNACast…[m
