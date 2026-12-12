@@ -1,8 +1,8 @@
 name: Build DLNACast dylib
 
-# Compiles on a cloud UBUNTU runner via Theos cross-compilation — no Mac, no macOS queue.
-# Trigger: push to this repo, or Actions tab -> "Build DLNACast dylib" -> Run workflow.
-# Download artifacts: DLNACast-DYLIB (the .dylib, primary), DLNACast-DEB (optional).
+# Compiles on a cloud UBUNTU runner using Theos official prebuilt iOS toolchain.
+# No Mac, no macOS runner queue.
+# Artifacts: DLNACast-DYLIB (primary), DLNACast-DEB (optional).
 
 concurrency:
   group: dlna-cast-build
@@ -21,69 +21,76 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            clang lld fakeroot dpkg-dev make perl git curl unzip libssl-dev python3
-          clang --version | head -1
-
-      - name: Install ldid (codesign replacement)
-        run: |
-          set -x
-          # Prefer distro package (fast, reliable on Ubuntu).
+          sudo apt-get install -y -qq git curl xz-utils unzip make perl fakeroot dpkg-dev
+          # ldid is available in Ubuntu universe; install if present, else build fallback.
           sudo apt-get install -y -qq ldid || true
-          if ! command -v ldid >/dev/null 2>&1; then
-            echo "apt ldid unavailable, building Procursus ldid from source"
-            git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
-            cd /tmp/ldid
-            git submodule update --init --recursive || true
-            g++ -O2 -o ldid ldid.cpp lookup2.c -I. -lcrypto -lcurl 2>/tmp/ldid-build.err || \
-              g++ -O2 -o ldid ldid.cpp lookup2.c -I. 2>>/tmp/ldid-build.err
-            if [ -f ldid ]; then sudo cp ldid /usr/local/bin/; else cat /tmp/ldid-build.err; fi
-          fi
-          command -v ldid || { echo "ERROR: no ldid"; exit 1; }
-          echo "ldid OK: $(command -v ldid)"
 
-      - name: Install Theos + iOS SDK
+      - name: Clone Theos + official prebuilt iOS toolchain
         run: |
-          git clone --recursive --depth 1 https://github.com/theos/theos.git /tmp/theos
-          echo "THEOS=/tmp/theos" >> $GITHUB_ENV
-          git clone --depth 1 https://github.com/theos/sdks.git /tmp/theos/sdks
-          echo "SDKs:"; ls -d /tmp/theos/sdks/iPhoneOS*.sdk | tail -5
+          export THEOS=$HOME/theos
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          git clone --recursive --depth 1 https://github.com/theos/theos.git $THEOS
+          ARCH=$(uname -m)
+          case "$ARCH" in
+            x86_64) TC=iOSToolchain-x86_64.tar.xz ;;
+            aarch64) TC=iOSToolchain-aarch64.tar.xz ;;
+            *) echo "unsupported arch $ARCH"; exit 1 ;;
+          esac
+          echo "Fetching $TC"
+          curl -sL "https://github.com/L1ghtmann/llvm-project/releases/latest/download/$TC" | tar -xJ -C $THEOS/toolchain/
+          test -x $THEOS/toolchain/linux/iphone/bin/clang && echo "clang OK"
+          $THEOS/toolchain/linux/iphone/bin/clang --version | head -1
+
+      - name: Install iOS SDK (16.5)
+        run: |
+          export THEOS=$HOME/theos
+          mkdir -p $THEOS/sdks
+          curl -sL -o /tmp/sdk.tar.xz \
+            "https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
+          tar -xJf /tmp/sdk.tar.xz -C $THEOS/sdks/
+          ls -d $THEOS/sdks/iPhoneOS*.sdk
+
+      - name: Ensure ldid
+        run: |
+          if command -v ldid >/dev/null 2>&1; then echo "ldid from apt: $(command -v ldid)"; exit 0; fi
+          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
+          cd /tmp/ldid
+          git submodule update --init --recursive || true
+          g++ -O2 -std=c++11 -o ldid ldid.cpp lookup2.c -I. -lcrypto -lcurl || \
+          g++ -O2 -std=c++11 -o ldid ldid.cpp lookup2.c -I. -lcrypto
+          sudo cp ldid /usr/local/bin/ || true
+          command -v ldid && echo "ldid built OK"
 
       - name: Build dylib (primary artifact)
         run: |
-          export THEOS=/tmp/theos
-          export PATH="/tmp/theos/bin:/usr/local/bin:$PATH"
+          export THEOS=$HOME/theos
+          export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:/usr/local/bin:$PATH"
+          export TARGET_CC=$THEOS/toolchain/linux/iphone/bin/clang
+          export TARGET_CXX=$THEOS/toolchain/linux/iphone/bin/clang++
           make clean || true
           make -j2
-          echo "=== dylib produced ==="
-          find .theos -name 'DLNACast.dylib' -print
-
-      - name: Collect dylib
-        run: |
-          mkdir -p artifacts
-          find .theos -name 'DLNACast.dylib' -exec cp {} artifacts/ \;
-          ls -la artifacts/
-          test -f artifacts/DLNACast.dylib || { echo "ERROR: dylib not found"; exit 1; }
+          echo "=== dylib ==="; find .theos -name 'DLNACast.dylib' -print
 
       - name: Upload dylib
         uses: actions/upload-artifact@v4
         with:
           name: DLNACast-DYLIB
-          path: artifacts/DLNACast.dylib
+          path: .theos/**/DLNACast.dylib
           if-no-files-found: error
 
       - name: Build deb (optional)
         continue-on-error: true
         run: |
-          export THEOS=/tmp/theos
-          export PATH="/tmp/theos/bin:/usr/local/bin:$PATH"
+          export THEOS=$HOME/theos
+          export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:/usr/local/bin:$PATH"
+          export TARGET_CC=$THEOS/toolchain/linux/iphone/bin/clang
           make package
 
       - name: Upload deb

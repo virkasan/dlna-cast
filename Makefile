@@ -6,7 +6,7 @@
 # rootful  (checkra1n / palera1n rootful): comment the line below out.
 THEOS_PACKAGE_SCHEME := rootless
 
-TARGET := iphone:clang:latest:15.0
+TARGET := iphone:clang:16.5:15.0
 ARCHS  := arm64
 
 include $(THEOS)/makefiles/common.mk
