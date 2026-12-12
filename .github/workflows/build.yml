@@ -92,6 +92,9 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           tail -120 build.log >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
+          # Emit error lines as annotations (visible on the public job page)
+          grep -iE 'error:|fatal|no such file|undefined reference|cannot find|not found' build.log \
+            | head -12 | while IFS= read -r line; do echo "::error::${line:0:400}"; done
           exit $BUILD_RC
 
       - name: Upload build log (diagnostics)
