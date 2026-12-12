@@ -22,6 +22,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -105,6 +107,17 @@ jobs:
           name: BUILD-LOG
           path: build.log
           if-no-files-found: warn
+
+      - name: Publish build log to branch (diagnostics)
+        if: always()
+        continue-on-error: true
+        run: |
+          git config user.name "CI"
+          git config user.email "ci@local"
+          cp build.log BUILD_LOG.txt 2>/dev/null || true
+          git add -f BUILD_LOG.txt
+          git commit -q -m "build log $(date -u +%s)" || true
+          git push -f origin HEAD:build-log 2>&1 | tail -5 || true
 
       - name: Upload dylib
         uses: actions/upload-artifact@v4
