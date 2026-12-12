@@ -57,7 +57,8 @@ jobs:
           tar -xJf /tmp/sdk.tar.xz -C $THEOS/sdks/
           ls -d $THEOS/sdks/iPhoneOS*.sdk
 
-      - name: Ensure ldid
+      - name: Ensure ldid (non-blocking; only needed for deb signing)
+        continue-on-error: true
         run: |
           if command -v ldid >/dev/null 2>&1; then echo "ldid from apt: $(command -v ldid)"; exit 0; fi
           git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
@@ -74,6 +75,13 @@ jobs:
           export PATH="$THEOS/bin:$THEOS/toolchain/linux/iphone/bin:/usr/local/bin:$PATH"
           export TARGET_CC=$THEOS/toolchain/linux/iphone/bin/clang
           export TARGET_CXX=$THEOS/toolchain/linux/iphone/bin/clang++
+          # Theos link stage may call ldid; provide a no-op shim if absent so
+          # compilation itself is never blocked (real signing happens via TrollFools).
+          if ! command -v ldid >/dev/null 2>&1; then
+            printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/ldid >/dev/null
+            sudo chmod +x /usr/local/bin/ldid
+            echo "using no-op ldid shim for compile stage"
+          fi
           make clean || true
           make -j2
           echo "=== dylib ==="; find .theos -name 'DLNACast.dylib' -print
