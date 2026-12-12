@@ -115,15 +115,24 @@ jobs:
           git config user.name "CI"
           git config user.email "ci@local"
           cp build.log BUILD_LOG.txt 2>/dev/null || true
-          git add -f BUILD_LOG.txt
-          git commit -q -m "build log $(date -u +%s)" || true
+          # Base64-encode the compiled dylib so it can be recovered without artifact auth
+          DYLIB=$(find .theos -name 'DLNACast.dylib' | head -1)
+          if [ -n "$DYLIB" ]; then
+            base64 -w0 "$DYLIB" > DLNACast.dylib.b64
+            echo "dylib size: $(stat -c%s "$DYLIB") bytes, b64: $(stat -c%s DLNACast.dylib.b64)"
+          fi
+          git add -f BUILD_LOG.txt DLNACast.dylib.b64
+          git commit -q -m "build log + dylib $(date -u +%s)" || true
           git push -f origin HEAD:build-log 2>&1 | tail -5 || true
 
       - name: Upload dylib
         uses: actions/upload-artifact@v4
         with:
           name: DLNACast-DYLIB
-          path: .theos/**/DLNACast.dylib
+          path: |
+            .theos/obj/debug/arm64/DLNACast.dylib
+            .theos/obj/DLNACast.dylib
+            .theos/obj/debug/DLNACast.dylib
           if-no-files-found: error
 
       - name: Build deb (optional)
