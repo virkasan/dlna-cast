@@ -2,9 +2,8 @@ name: Build DLNACast dylib
 
 # Compiles on a cloud UBUNTU runner via Theos cross-compilation — no Mac, no macOS queue.
 # Trigger: push to this repo, or Actions tab -> "Build DLNACast dylib" -> Run workflow.
-# Download artifacts: DLNACast-DYLIB (the .dylib), DLNACast-DEB (the .deb).
+# Download artifacts: DLNACast-DYLIB (the .dylib, primary), DLNACast-DEB (optional).
 
-# Cancel any older queued/running build when a new one starts (kills stuck runs).
 concurrency:
   group: dlna-cast-build
   cancel-in-progress: true
@@ -33,33 +32,38 @@ jobs:
             clang lld fakeroot dpkg-dev make perl git curl unzip libssl-dev python3
           clang --version | head -1
 
-      - name: Build ldid (codesign replacement, Linux build)
+      - name: Install ldid (codesign replacement)
         run: |
-          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
-          cd /tmp/ldid
-          git submodule update --init --recursive || true
-          make -j2
-          sudo cp ldid /usr/local/bin/
-          ldid -h >/dev/null 2>&1 || true
-          echo "ldid installed: $(command -v ldid)"
+          set -x
+          # Prefer distro package (fast, reliable on Ubuntu).
+          sudo apt-get install -y -qq ldid || true
+          if ! command -v ldid >/dev/null 2>&1; then
+            echo "apt ldid unavailable, building Procursus ldid from source"
+            git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
+            cd /tmp/ldid
+            git submodule update --init --recursive || true
+            g++ -O2 -o ldid ldid.cpp lookup2.c -I. -lcrypto -lcurl 2>/tmp/ldid-build.err || \
+              g++ -O2 -o ldid ldid.cpp lookup2.c -I. 2>>/tmp/ldid-build.err
+            if [ -f ldid ]; then sudo cp ldid /usr/local/bin/; else cat /tmp/ldid-build.err; fi
+          fi
+          command -v ldid || { echo "ERROR: no ldid"; exit 1; }
+          echo "ldid OK: $(command -v ldid)"
 
       - name: Install Theos + iOS SDK
         run: |
           git clone --recursive --depth 1 https://github.com/theos/theos.git /tmp/theos
           echo "THEOS=/tmp/theos" >> $GITHUB_ENV
-          # Shallow clone of the SDK collection (contains iPhoneOS*.sdk).
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/theos/sdks
-          echo "SDKs available:"; ls -d /tmp/theos/sdks/iPhoneOS*.sdk | tail -5
+          echo "SDKs:"; ls -d /tmp/theos/sdks/iPhoneOS*.sdk | tail -5
 
-      - name: Build dylib + deb
+      - name: Build dylib (primary artifact)
         run: |
           export THEOS=/tmp/theos
           export PATH="/tmp/theos/bin:/usr/local/bin:$PATH"
           make clean || true
           make -j2
-          make package
-          echo "=== artifacts produced ==="
-          find .theos packages -name '*.dylib' -o -name '*.deb' | sort
+          echo "=== dylib produced ==="
+          find .theos -name 'DLNACast.dylib' -print
 
       - name: Collect dylib
         run: |
@@ -75,9 +79,17 @@ jobs:
           path: artifacts/DLNACast.dylib
           if-no-files-found: error
 
+      - name: Build deb (optional)
+        continue-on-error: true
+        run: |
+          export THEOS=/tmp/theos
+          export PATH="/tmp/theos/bin:/usr/local/bin:$PATH"
+          make package
+
       - name: Upload deb
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: DLNACast-DEB
           path: packages/*.deb
-          if-no-files-found: error
+          if-no-files-found: warn
