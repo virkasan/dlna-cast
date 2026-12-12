@@ -70,7 +70,7 @@
     if (body) [req appendFormat:@"Content-Length: %lu\r\n", (unsigned long)body.length];
     [req appendString:@"\r\n"];
 
-    NSMutableData *out = [req.dataUsingEncoding:NSUTF8StringEncoding mutableCopy];
+    NSMutableData *out = [[req dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
     if (body) [out appendData:body];
 
     const char *p = out.bytes;
