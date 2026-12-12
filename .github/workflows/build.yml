@@ -83,8 +83,18 @@ jobs:
             echo "using no-op ldid shim for compile stage"
           fi
           make clean || true
-          make -j2
+          set -o pipefail
+          make -j2 2>&1 | tee build.log
           echo "=== dylib ==="; find .theos -name 'DLNACast.dylib' -print
+
+      - name: Upload build log (diagnostics)
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: BUILD-LOG
+          path: build.log
+          if-no-files-found: warn
 
       - name: Upload dylib
         uses: actions/upload-artifact@v4
