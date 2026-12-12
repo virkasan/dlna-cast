@@ -83,9 +83,16 @@ jobs:
             echo "using no-op ldid shim for compile stage"
           fi
           make clean || true
-          set -o pipefail
+          set +e
           make -j2 2>&1 | tee build.log
+          BUILD_RC=${PIPESTATUS[0]}
           echo "=== dylib ==="; find .theos -name 'DLNACast.dylib' -print
+          # Dump last 120 lines of the build into the public job summary for diagnosis
+          echo '## Build log (tail)' >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          tail -120 build.log >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          exit $BUILD_RC
 
       - name: Upload build log (diagnostics)
         if: always()
